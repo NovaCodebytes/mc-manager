@@ -13,3 +13,4 @@ __pycache__/
 mc_console_ed25519*
 
 data/
+dist/
