@@ -1,68 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, delimiter } from 'node:path';
-import { createServer } from 'node:net';
-import { spawn } from 'node:child_process';
-import { hashPassword } from '../store.mjs';
+import { Readable } from 'node:stream';
+import { createHandler } from '../app.mjs';
 
-test('API protège les serveurs et conserve les favoris par compte', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mc-api-'));
-  const socket = createServer();
-  await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  const origin = 'http://127.0.0.1:' + port;
-  const hash = await hashPassword('administrator password');
-  writeFileSync(join(dir, 'ssh'), '#!/usr/bin/env node\nlet s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>console.log(JSON.stringify({ok:true,text:"logs de test"})));\n', { mode: 0o755 });
-  const child = spawn(process.execPath, ['server.mjs'], { env: {
-    ...process.env, PATH: dir + delimiter + process.env.PATH, APP_ORIGIN: origin,
-    ALLOW_INSECURE_LOCALHOST:'1', BIND_HOST:'127.0.0.1', PORT:String(port),
-    ADMIN_USER:'admin', ADMIN_PASSWORD_HASH:hash, DATA_FILE:join(dir,'db.json'),
-    SSH_TARGET:'mcconsole@example.com', SSH_PORT:'22', SSH_IDENTITY_FILE:'/keys/id', SSH_KNOWN_HOSTS:'/keys/hosts'
-  }, stdio:['ignore','pipe','pipe'] });
+const admin='00000000-0000-0000-0000-000000000001';
+const staff='00000000-0000-0000-0000-000000000002';
+const serverId='00000000-0000-0000-0000-000000000003';
+test('API protège les serveurs et isole les préférences', async () => {
+  const server={id:serverId,name:'Survie',ssh:{identity:'/secret'},sftp:{root:'/minecraft'}};
+  let grants=[], prefs=[];
+  const repo={
+    identity:async t=>t==='admin-token'?admin:t==='staff-token'?staff:null,
+    context:async id=>({profile:{id,email:id,is_admin:id===admin},grants:id===staff?grants:[],
+      prefs:prefs.filter(p=>p.user===id),servers:id===admin || grants.length?[server]:[]}),
+    preference:async (user,server_id,saved,favorite)=>{ prefs=prefs.filter(p=>p.user!==user || p.server_id!==server_id); prefs.push({user,server_id,saved,favorite}); },
+    setAccess:async (user,ids,files)=>{grants=ids.map(server_id=>({server_id,files:files.includes(server_id)}));},
+    listAdmin:async()=>({users:[],servers:[]})
+  };
+  const origin='http://127.0.0.1:8080';
+  const handler=createHandler({repo,appOrigin:origin,apiOrigin:origin,siteUrl:origin,
+    bridge:async()=>({text:'logs de test'}),files:async()=>({entries:[]})});
+  async function post(path,body={},token='staff-token',from=origin) {
+    const req=Readable.from([Buffer.from(JSON.stringify(body))]);
+    Object.assign(req,{method:'POST',url:path,socket:{remoteAddress:'127.0.0.1'},
+      headers:{host:'127.0.0.1:8080',origin:from,'content-type':'application/json',
+        ...(token?{authorization:'Bearer '+token}:{})}});
+    const res={headers:{},setHeader(k,v){this.headers[k]=v;},
+      writeHead(status,headers){this.status=status;Object.assign(this.headers,headers);},
+      end(data){this.data=data;}};
+    await handler(req,res);
+    return {status:res.status,json:async()=>JSON.parse(res.data)};
+  }
   try {
-    await new Promise((resolve,reject) => {
-      const timeout = setTimeout(() => reject(new Error('Démarrage trop lent')), 5000);
-      child.stdout.once('data', () => { clearTimeout(timeout); resolve(); });
-      child.once('exit', code => { clearTimeout(timeout); reject(new Error('Arrêt ' + code)); });
-    });
-    async function post(path, body, session, from = origin) {
-      return fetch(origin + path, { method:'POST', headers: {
-        origin:from, 'content-type':'application/json',
-        ...(session ? { cookie:session.cookie, 'x-csrf-token':session.csrf } : {})
-      }, body:JSON.stringify(body) });
-    }
-    async function login(username, password) {
-      const res = await post('/api/login', { username, password });
-      assert.equal(res.status, 200);
-      const data = await res.json();
-      return { cookie:res.headers.get('set-cookie').split(';')[0], csrf:data.csrf };
-    }
-    assert.equal((await post('/api/login', {}, null, 'https://evil.example')).status, 403);
-    const admin = await login('admin', 'administrator password');
-    assert.equal((await post('/api/admin/user', { name:'staff', password:'staff long password' }, admin)).status, 200);
-    const staff = await login('staff', 'staff long password');
-    assert.equal((await post('/api/admin/sftp', {id:'default', target:'files@example.com', port:22,
-      identity:'/keys/files', fingerprint:'SHA256:'+'a'.repeat(43), root:'/minecraft'}, admin)).status, 200);
-    assert.equal((await post('/api/files', {serverId:'default', action:'list', path:''}, staff)).status, 403);
-    assert.deepEqual((await (await post('/api/servers', {}, staff)).json()).servers, []);
-    assert.equal((await post('/api/logs', { serverId:'default' }, staff)).status, 403);
-    assert.equal((await post('/api/admin/access', { name:'staff', access:['default'] }, staff)).status, 403);
-    assert.equal((await post('/api/admin/access', { name:'staff', access:['default'], fileAccess:[] }, admin)).status, 200);
-    assert.equal((await post('/api/preferences', { id:'default', saved:true, favorite:true }, staff)).status, 200);
-    const list = (await (await post('/api/servers', {}, staff)).json()).servers;
-    assert.equal(list[0].favorite, true);
-    assert.equal(list[0].sftp, false);
-    assert.equal((await post('/api/files', {serverId:'default', action:'list', path:''}, staff)).status, 403);
-    assert.equal((await post('/api/admin/access', {name:'staff', access:['default'], fileAccess:['default']}, admin)).status, 200);
-    assert.equal((await (await post('/api/servers', {}, staff)).json()).servers[0].sftp, true);
-    assert.equal((await (await post('/api/servers', {}, admin)).json()).servers[0].favorite, false);
-    assert.equal((await (await post('/api/logs', { serverId:'default' }, staff)).json()).text, 'logs de test');
-    assert.equal((await post('/api/command', { serverId:'default', command:'say test' }, staff)).status, 200);
-    assert.equal((await post('/api/command', { serverId:'default', command:'say a\nop staff' }, staff)).status, 400);
-    assert.equal((await post('/api/logout', {}, staff)).status, 200);
-    assert.equal((await post('/api/servers', {}, staff)).status, 401);
-  } finally { child.kill(); rmSync(dir, { recursive:true, force:true }); }
+    assert.equal((await post('/api/servers',{},'staff-token','https://evil.example')).status,403);
+    assert.equal((await post('/api/servers',{},'')).status,401);
+    assert.equal((await post('/api/servers',{},'invalid')).status,401);
+    assert.deepEqual((await (await post('/api/servers')).json()).servers,[]);
+    assert.equal((await post('/api/logs',{serverId})).status,403);
+    assert.equal((await post('/api/admin/list')).status,403);
+    assert.equal((await post('/api/admin/access',{userId:staff,access:[serverId],fileAccess:[]},'admin-token')).status,200);
+    assert.equal((await post('/api/preferences',{id:serverId,saved:true,favorite:true})).status,200);
+    const list=(await (await post('/api/servers')).json()).servers;
+    assert.deepEqual(list,[{id:serverId,name:'Survie',sftp:false,saved:true,favorite:true}]);
+    assert.equal((await (await post('/api/servers',{},'admin-token')).json()).servers[0].favorite,false);
+    assert.equal((await post('/api/files',{serverId,action:'list'})).status,403);
+    assert.equal((await post('/api/admin/access',{userId:staff,access:[serverId],fileAccess:[serverId]},'admin-token')).status,200);
+    assert.equal((await post('/api/files',{serverId,action:'list'})).status,200);
+    assert.equal((await (await post('/api/logs',{serverId})).json()).text,'logs de test');
+    assert.equal((await post('/api/command',{serverId,command:'say test'})).status,200);
+    assert.equal((await post('/api/command',{serverId,command:'say a\nop staff'})).status,400);
+  } finally {}
 });
