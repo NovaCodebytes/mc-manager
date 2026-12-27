@@ -1,24 +1,22 @@
+import { supabase, config, inviteOrRecovery } from './auth.js';
 import { setupFiles } from './files.js';
 const $ = id => document.getElementById(id);
-let csrf = '', selected = '', servers = [], adminData, timer, polling = false, sending = false, tab = 'console';
+let session = null, setupPassword = inviteOrRecovery, currentUser = '', selected = '', servers = [], adminData, timer, polling = false, sending = false, tab = 'console';
 function error(message = '') { $('error').textContent = message; }
 function signedOut() {
-  csrf = ''; selected = ''; servers = []; adminData = null; clearInterval(timer); files.reset();
+  currentUser = ''; selected = ''; servers = []; adminData = null; clearInterval(timer); files.reset();
   $('workspace').hidden = true; $('console').hidden = true; $('admin').hidden = true; $('account-bar').hidden = true; $('welcome').hidden = false;
-  $('login').hidden = false; $('logs').textContent = ''; $('command').value = '';
+  $('login').hidden = false; $('password-setup').hidden = true; $('logs').textContent = ''; $('command').value = '';
   $('servers').replaceChildren(); $('access-servers').replaceChildren();
 }
-async function request(path, data, authenticated = true) {
-  const options = data === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...(authenticated ? { 'X-CSRF-Token': csrf } : {}) },
-    body: JSON.stringify(data)
-  };
-  const response = await fetch(path, { ...options, credentials: 'same-origin', cache: 'no-store' });
+async function request(path, data) {
+  if (!session?.access_token) throw new Error('Connexion requise');
+  const response = await fetch((config.apiOrigin || location.origin) + path, {
+    method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.access_token},
+    body:JSON.stringify(data || {}), cache:'no-store', credentials:'omit'
+  });
   const result = await response.json();
-  if (!response.ok) {
-    if (authenticated && response.status === 401) signedOut();
-    throw new Error(result.error || 'Erreur');
-  }
+  if (!response.ok) throw new Error(result.error || 'Erreur');
   return result;
 }
 function button(label, action) {
@@ -42,8 +40,8 @@ function renderServers() {
   }
 }
 async function preference(id, saved, favorite) {
-  const result = await request('/api/preferences', { id, saved, favorite });
-  servers = result.servers;
+  await request('/api/preferences', { id, saved, favorite });
+  servers = (await request('/api/servers')).servers;
   if (selected === id && !saved) { selected = ''; clearInterval(timer); $('console').hidden = true; $('welcome').hidden = false; $('logs').textContent = ''; files.reset(); }
   renderServers();
 }
@@ -56,7 +54,7 @@ async function openServer(id) {
   await refresh(); if (selected === id) { clearInterval(timer); timer = setInterval(refresh, 3000); }
 }
 async function refresh() {
-  if (!csrf || !selected || polling || sending || tab !== 'console') return;
+  if (!session || !selected || polling || sending || tab !== 'console') return;
   const id = selected; polling = true;
   try {
     const { text } = await request('/api/logs', { serverId: id });
@@ -73,12 +71,12 @@ async function loadAdmin() {
   for (const s of adminData.servers) { const opt = document.createElement('option'); opt.value=s.id; opt.textContent=s.name + (s.sftp ? ' · configuré' : ''); sftpSelect.append(opt); }
   const select = $('access-user'); select.replaceChildren();
   for (const u of adminData.users.filter(u => !u.admin)) {
-    const option = document.createElement('option'); option.value = u.name; option.textContent = u.name; select.append(option);
+    const option = document.createElement('option'); option.value = u.id; option.textContent = u.name; select.append(option);
   }
   renderAccess();
 }
 function renderAccess() {
-  const user = adminData?.users.find(u => u.name === $('access-user').value);
+  const user = adminData?.users.find(u => u.id === $('access-user').value);
   const list = $('access-servers'); list.replaceChildren();
   if (!user) { list.textContent = 'Crée un compte pour attribuer ses accès.'; return; }
   for (const s of adminData.servers) {
@@ -96,15 +94,41 @@ function renderAccess() {
   }
 }
 $('access-user').addEventListener('change', renderAccess);
-async function signedIn(result) {
-  csrf = result.csrf; $('login').hidden = true; $('workspace').hidden = false; $('account-bar').hidden = false;
-  $('account').textContent = 'Connecté : ' + result.username; $('admin').hidden = !result.admin;
-  await loadServers(); if (result.admin) await loadAdmin();
+async function signedIn() {
+  const profile=await request('/api/session');
+  currentUser=session.user.id; $('login').hidden=true; $('password-setup').hidden=true;
+  $('workspace').hidden=false; $('account-bar').hidden=false; $('account').textContent=profile.username;
+  $('admin').hidden=!profile.admin;
+  await loadServers(); if(profile.admin) await loadAdmin();
 }
-$('login-form').addEventListener('submit', async e => {
-  e.preventDefault(); error(); const form = e.currentTarget;
-  try { const result = await request('/api/login', Object.fromEntries(new FormData(form)), false); form.reset(); await signedIn(result); }
-  catch (err) { error(err.message); }
+async function authChanged(event, next) {
+  session=next;
+  if(!next) { setupPassword=false; signedOut(); return; }
+  if(event==='PASSWORD_RECOVERY') setupPassword=true;
+  if(setupPassword) {
+    $('login').hidden=true; $('workspace').hidden=true; $('password-setup').hidden=false; return;
+  }
+  if(currentUser===next.user.id) return;
+  try { await signedIn(); } catch(e) { error(e.message); }
+}
+$('login-form').addEventListener('submit',async e=>{
+  e.preventDefault(); error(); const form=e.currentTarget, data=Object.fromEntries(new FormData(form));
+  const {error:err}=await supabase.auth.signInWithPassword(data);
+  if(err) error(err.message); else form.reset();
+});
+$('reset-password').addEventListener('click',async()=>{
+  error(); const email=$('login-form').elements.email.value;
+  if(!email) { error('Saisis ton adresse email.'); return; }
+  const {error:err}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+  error(err ? err.message : 'Si le compte existe, un email de réinitialisation a été envoyé.');
+});
+$('password-form').addEventListener('submit',async e=>{
+  e.preventDefault(); error();
+  const {password}=Object.fromEntries(new FormData(e.currentTarget));
+  const {error:err}=await supabase.auth.updateUser({password});
+  if(err) { error(err.message); return; }
+  setupPassword=false; history.replaceState(null,'',location.pathname);
+  try { await signedIn(); } catch(e) { error(e.message); }
 });
 $('command-form').addEventListener('submit', async e => {
   e.preventDefault(); error(); const command = $('command').value.trim().replace(/^\//, ''), id = selected;
@@ -117,7 +141,7 @@ $('command-form').addEventListener('submit', async e => {
   finally { sending = false; }
   await refresh();
 });
-for (const [formId, endpoint] of [['server-form','server'], ['user-form','user'], ['sftp-form','sftp']]) {
+for (const [formId, endpoint] of [['server-form','server'], ['user-form','invite'], ['sftp-form','sftp']]) {
   $(formId).addEventListener('submit', async e => {
     e.preventDefault(); error(); const form = e.currentTarget;
     try {
@@ -128,16 +152,16 @@ for (const [formId, endpoint] of [['server-form','server'], ['user-form','user']
 }
 $('access-form').addEventListener('submit', async e => {
   e.preventDefault(); error();
-  const name = $('access-user').value;
+  const userId = $('access-user').value;
   const checked = kind => [...$('access-servers').querySelectorAll('input[data-kind="'+kind+'"]:checked')].map(b=>b.value);
   const access=checked('console'), fileAccess=checked('files');
-  if (!name) return;
-  try { await request('/api/admin/access', { name, access, fileAccess }); await loadAdmin(); }
+  if (!userId) return;
+  try { await request('/api/admin/access', { userId, access, fileAccess }); await loadAdmin(); }
   catch (err) { error(err.message); }
 });
 $('logout').addEventListener('click', async () => {
-  try { await request('/api/logout', {}); } catch (err) { error(err.message); }
-  finally { signedOut(); }
+  const {error:err}=await supabase.auth.signOut();
+  if(err) error(err.message);
 });
 
 function showTab(next) {
@@ -152,5 +176,7 @@ $('console-tab').addEventListener('click', () => showTab('console'));
 $('files-tab').addEventListener('click', () => showTab('files'));
 $('refresh-logs').addEventListener('click', refresh);
 
-try { const s = await request('/api/session'); if (s.authenticated) await signedIn(s); }
-catch (err) { error(err.message); }
+supabase.auth.onAuthStateChange((event,next)=>{
+  // Avoid awaiting Supabase calls inside the auth callback.
+  setTimeout(()=>authChanged(event,next),0);
+});
