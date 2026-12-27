@@ -39,7 +39,24 @@ npm test
 npm start
 ```
 
-L’API écoute par défaut sur `127.0.0.1:8080`. Placez un reverse proxy HTTPS devant elle. Par exemple, avec Caddy, remplacez le domaine de `deploy/Caddyfile` par celui de l’API. Activez `TRUST_LOOPBACK_PROXY=1` uniquement si ce proxy local remplace l’en-tête `X-Real-IP`. Configurez un service système pour maintenir Node.js en marche. Ne rendez pas le port interne accessible directement sur Internet.
+L’API écoute par défaut sur `127.0.0.1:8080`. Placez un reverse proxy HTTPS devant elle. Par exemple, avec Caddy, remplacez le domaine de `deploy/Caddyfile` par celui de l’API. Activez `TRUST_LOOPBACK_PROXY=1` uniquement si ce proxy local remplace l’en-tête `X-Real-IP`. Ne rendez pas le port interne accessible directement sur Internet.
+
+### Démarrage permanent sur Linux
+
+Une VM [Oracle Cloud Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) peut héberger l’API. Les ressources gratuites dépendent de la région et Oracle peut récupérer les VM inactives. Vérifiez le marquage Always Free et évitez les ressources payantes.
+
+Sur la VM, placez le projet dans `/opt/mc-manager`, installez Node.js 22+, npm et OpenSSH, puis exécutez `npm ci`. Créez un utilisateur système dédié `mc-manager` sans sudo. Placez la configuration de l’API dans `/etc/mc-manager.env` avec les droits 600 et le propriétaire root. Copiez les variables utiles de `.env.example`. Les clés SSH et known_hosts doivent être accessibles en lecture par `mc-manager`, par exemple dans `/etc/mc-manager/`.
+
+Installez le service fourni après avoir vérifié le chemin de Node avec `command -v node`. Adaptez `ExecStart` si nécessaire.
+
+```bash
+sudo install -m 644 deploy/mc-manager.service /etc/systemd/system/mc-manager.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now mc-manager
+sudo systemctl status mc-manager
+```
+
+Installez Caddy, configurez le DNS du domaine de l’API vers la VM et ouvrez uniquement les ports nécessaires, notamment 80 et 443 pour Caddy. Restreignez l’accès SSH d’administration à votre adresse IP. Activez `TRUST_LOOPBACK_PROXY=1` avec le Caddyfile fourni. Le domaine de l’API doit correspondre à `API_ORIGIN`.
 
 ## 3. Publier sur GitHub Pages
 
