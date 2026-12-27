@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_*
+known_hosts
+*.log
+node_modules/
+
+__pycache__/
+*.pyc
+mc_console_ed25519*
+
+data/
