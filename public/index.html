@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Block Console · Administration Minecraft</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">▦</span><div><strong>Block Console</strong><small>Administration Minecraft</small></div></div>
+    <div id="account-bar" class="account-bar" hidden><span id="account"></span><button id="logout" class="secondary" type="button">Déconnexion</button></div>
+  </header>
+  <main>
+    <section id="login" class="login-card">
+      <span class="eyebrow">ACCÈS PRIVÉ</span><h1>Connexion</h1>
+      <p>Connecte-toi pour gérer tes serveurs.</p>
+      <form id="login-form">
+        <label>Identifiant <input name="username" autocomplete="username" required></label>
+        <label>Mot de passe <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Se connecter</button>
+      </form>
+    </section>
+    <div id="workspace" hidden>
+      <aside class="sidebar">
+        <div class="side-heading"><span class="eyebrow">ESPACE DE TRAVAIL</span><h2>Serveurs</h2></div>
+        <p class="muted">Tes favoris restent liés à ton compte.</p>
+        <div id="servers"></div>
+        <section id="admin" class="admin-panel" hidden>
+          <details>
+            <summary>Administration</summary>
+            <h3>Ajouter un serveur</h3>
+            <form id="server-form">
+              <label>Nom <input name="name" maxlength="60" required></label>
+              <label>Cible SSH <input name="target" placeholder="mcconsole@serveur.example" required></label>
+              <label>Port SSH <input name="port" type="number" min="1" max="65535" value="22" required></label>
+              <label>Clé privée SSH, chemin local <input name="identity" required></label>
+              <label>Fichier known_hosts, chemin local <input name="known" required></label>
+              <button>Ajouter</button>
+            </form>
+            <h3>Configurer SFTP</h3>
+            <form id="sftp-form">
+              <label>Serveur <select name="id" id="sftp-server" required></select></label>
+              <label>Cible SFTP <input name="target" placeholder="files@serveur.example" required></label>
+              <label>Port <input name="port" type="number" min="1" max="65535" value="22" required></label>
+              <label>Clé privée, chemin local <input name="identity" required></label>
+              <label>Empreinte SSH SHA256 <input name="fingerprint" placeholder="SHA256:…" required></label>
+              <label>Dossier racine distant <input name="root" placeholder="/minecraft" required></label>
+              <button>Enregistrer SFTP</button>
+            </form>
+            <h3>Créer un compte</h3>
+            <form id="user-form">
+              <label>Identifiant <input name="name" minlength="3" maxlength="32" required></label>
+              <label>Mot de passe (12 caractères minimum) <input name="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required></label>
+              <button>Créer le compte</button>
+            </form>
+            <h3>Attribuer les accès</h3>
+            <form id="access-form">
+              <label>Compte <select id="access-user" required></select></label>
+              <div id="access-servers"></div>
+              <button>Enregistrer les accès</button>
+            </form>
+          </details>
+        </section>
+      </aside>
+      <section class="content">
+        <div id="welcome" class="empty-state"><span class="empty-icon">▦</span><h1>Ton espace serveur</h1><p>Sélectionne un serveur enregistré pour ouvrir sa console et ses fichiers.</p></div>
+        <div id="console" hidden>
+          <div class="content-heading"><div><span class="eyebrow">SERVEUR ACTIF</span><h1 id="server-name"></h1></div><span id="status" class="status">Connexion…</span></div>
+          <nav class="tabs" aria-label="Outils du serveur">
+            <button id="console-tab" class="tab active" type="button">Console</button>
+            <button id="files-tab" class="tab" type="button">Fichiers SFTP</button>
+          </nav>
+          <div id="console-panel">
+            <div class="terminal-bar"><span class="dots" aria-hidden="true">● ● ●</span><span>Journal Minecraft</span><button id="refresh-logs" class="secondary small" type="button">Actualiser</button></div>
+            <pre id="logs" tabindex="0" aria-label="Journal de la console"></pre>
+            <form id="command-form">
+              <label for="command">Commande Minecraft</label>
+              <div class="row"><input id="command" maxlength="300" autocomplete="off" placeholder="say Bonjour" required><button>Envoyer</button></div>
+            </form>
+          </div>
+          <div id="files-panel" hidden>
+            <div class="file-toolbar">
+              <nav id="breadcrumbs" aria-label="Dossier actuel"></nav>
+              <div class="row wrap">
+                <button id="new-folder" class="secondary" type="button">Nouveau dossier</button>
+                <button id="new-file" class="secondary" type="button">Nouveau fichier</button>
+                <button id="upload-button" type="button">Importer</button>
+                <input id="upload-input" type="file" hidden>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table><thead><tr><th>Nom</th><th>Taille</th><th>Modifié</th><th>Actions</th></tr></thead><tbody id="file-list"></tbody></table>
+            </div>
+            <p class="muted">Import et édition limités à 2 Mo par fichier.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    <p id="error" role="alert"></p>
+  </main>
+  <dialog id="edit-dialog">
+    <form id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <label id="dialog-name-label">Nom <input id="dialog-name" maxlength="255"></label>
+      <label id="dialog-text-label">Contenu <textarea id="dialog-text" spellcheck="false"></textarea></label>
+      <p id="dialog-error" role="alert"></p>
+      <div class="row end"><button id="dialog-cancel" class="secondary" type="button">Annuler</button><button>Enregistrer</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
