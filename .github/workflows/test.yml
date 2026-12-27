@@ -8,6 +8,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci --omit=optional
+      - run: npm ci
       - run: npm test
+      - run: npm run build
+        env:
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_test
+          API_ORIGIN: https://api.example.com
       - run: python3 -m py_compile remote/mc-console-bridge
