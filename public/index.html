@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Block Console · Administration Minecraft</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -17,10 +17,14 @@
       <span class="eyebrow">ACCÈS PRIVÉ</span><h1>Connexion</h1>
       <p>Connecte-toi pour gérer tes serveurs.</p>
       <form id="login-form">
-        <label>Identifiant <input name="username" autocomplete="username" required></label>
+        <label>Adresse email <input name="email" type="email" autocomplete="email" required></label>
         <label>Mot de passe <input name="password" type="password" autocomplete="current-password" required></label>
-        <button>Se connecter</button>
+        <button>Se connecter</button> <button id="reset-password" class="secondary" type="button">Mot de passe oublié</button>
       </form>
+    </section>
+    <section id="password-setup" class="login-card" hidden>
+      <h1>Définir ton mot de passe</h1>
+      <form id="password-form"><label>Nouveau mot de passe <input name="password" type="password" autocomplete="new-password" minlength="12" required></label><button>Enregistrer</button></form>
     </section>
     <div id="workspace" hidden>
       <aside class="sidebar">
@@ -49,11 +53,10 @@
               <label>Dossier racine distant <input name="root" placeholder="/minecraft" required></label>
               <button>Enregistrer SFTP</button>
             </form>
-            <h3>Créer un compte</h3>
+            <h3>Inviter un compte</h3>
             <form id="user-form">
-              <label>Identifiant <input name="name" minlength="3" maxlength="32" required></label>
-              <label>Mot de passe (12 caractères minimum) <input name="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required></label>
-              <button>Créer le compte</button>
+              <label>Adresse email <input name="email" type="email" maxlength="254" required></label>
+              <button>Envoyer l’invitation</button>
             </form>
             <h3>Attribuer les accès</h3>
             <form id="access-form">
