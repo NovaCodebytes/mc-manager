@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Forced SSH command. Only controls the dedicated Minecraft Java tmux pane."""
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+PANE = "minecraft:0.0"  # Change only on the server if needed.
+TMUX = "/usr/bin/tmux"
+
+
+def tmux(*args):
+    return subprocess.run([TMUX, *args], check=True, capture_output=True,
+                          text=True, timeout=5).stdout
+
+
+def main():
+    if os.environ.get("SSH_ORIGINAL_COMMAND") != "mc-console-v1":
+        raise ValueError("invalid SSH command")
+    raw = sys.stdin.buffer.readline(4097)
+    if len(raw) > 4096:
+        raise ValueError("request too large")
+    req = json.loads(raw)
+    if not isinstance(req, dict):
+        raise ValueError("invalid request")
+    if req.get("action") == "logs" and set(req) == {"action"}:
+        text = tmux("capture-pane", "-p", "-t", PANE, "-S", "-200")
+        return {"ok": True, "text": text[-500000:]}
+    if req.get("action") != "command" or set(req) != {"action", "command"}:
+        raise ValueError("invalid action")
+    command = req["command"]
+    if (not isinstance(command, str) or not 1 <= len(command) <= 300
+            or command != command.strip() or command.startswith("/")
+            or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in command)):
+        raise ValueError("invalid console command")
+    state = Path.home() / ".local" / "state" / "mc-console"
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / "bridge.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        running = tmux("display-message", "-p", "-t", PANE, "#{pane_current_command}").strip()
+        if running not in ("java", "java.exe"):
+            raise ValueError("Minecraft Java is not the foreground process")
+        tmux("send-keys", "-t", PANE, "-l", "--", command)
+        tmux("send-keys", "-t", PANE, "Enter")
+    return {"ok": True}
+
+
+try:
+    result = main()
+except Exception:
+    result = {"ok": False}
+print(json.dumps(result, ensure_ascii=True), flush=True)
